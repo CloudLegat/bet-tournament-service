@@ -1,0 +1,15 @@
+{
+  "entry": [
+    "src/{web,consumer,cli,migrate}.ts"
+  ],
+  "ignore": [
+    "ormconfig.ts",
+    "src/**/typeorm/migrations/**"
+  ],
+  "ignoreBinaries": [
+    "lint"
+  ],
+  "ignoreDependencies": [
+    "scriptlint"
+  ]
+}

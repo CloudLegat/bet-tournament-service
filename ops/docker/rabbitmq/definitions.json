@@ -1,0 +1,234 @@
+{
+  "users": [
+    {
+      "name": "tournament-consumer",
+      "password": "consumer-local",
+      "tags": []
+    },
+    {
+      "name": "tournament-producer",
+      "password": "producer-local",
+      "tags": []
+    },
+    {
+      "name": "tournament-redrive",
+      "password": "redrive-local",
+      "tags": []
+    },
+    {
+      "name": "tournament-outbox",
+      "password": "outbox-local",
+      "tags": []
+    },
+    {
+      "name": "tournament-admin",
+      "password": "admin-local",
+      "tags": [
+        "administrator"
+      ]
+    },
+    {
+      "name": "tournament-monitor",
+      "password": "monitor-local",
+      "tags": [
+        "monitoring"
+      ]
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "tournament-consumer",
+      "vhost": "/",
+      "configure": "^tournament\\.bet-events$",
+      "write": "^tournament\\.dlx$",
+      "read": "^tournament\\.bet-events$"
+    },
+    {
+      "user": "tournament-producer",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^bets$",
+      "read": "^$"
+    },
+    {
+      "user": "tournament-redrive",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^bets$",
+      "read": "^tournament\\.bet-events\\.parking$"
+    },
+    {
+      "user": "tournament-outbox",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^tournament\\.events$",
+      "read": "^$"
+    },
+    {
+      "user": "tournament-admin",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "tournament-monitor",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^$",
+      "read": "^$"
+    }
+  ],
+  "queues": [
+    {
+      "name": "tournament.bet-events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "tournament.dlx",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-delivery-limit": 5,
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "tournament.bet-events.parking",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "prizes.tournament-events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "prizes.dlx",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "prizes.tournament-events.parking",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "bets",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "tournament.dlx",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "tournament.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "prizes.dlx",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "bets",
+      "vhost": "/",
+      "destination": "tournament.bet-events",
+      "destination_type": "queue",
+      "routing_key": "bet.settled",
+      "arguments": {}
+    },
+    {
+      "source": "bets",
+      "vhost": "/",
+      "destination": "tournament.bet-events",
+      "destination_type": "queue",
+      "routing_key": "bet.rollback",
+      "arguments": {}
+    },
+    {
+      "source": "tournament.dlx",
+      "vhost": "/",
+      "destination": "tournament.bet-events.parking",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "tournament.events",
+      "vhost": "/",
+      "destination": "prizes.tournament-events",
+      "destination_type": "queue",
+      "routing_key": "tournament.#",
+      "arguments": {}
+    },
+    {
+      "source": "prizes.dlx",
+      "vhost": "/",
+      "destination": "prizes.tournament-events.parking",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "name": "tournament-reject-overflow",
+      "vhost": "/",
+      "pattern": "^tournament\\.bet-events$",
+      "apply-to": "quorum_queues",
+      "priority": 0,
+      "definition": {
+        "overflow": "reject-publish"
+      }
+    },
+    {
+      "name": "prizes-reject-overflow",
+      "vhost": "/",
+      "pattern": "^prizes\\.tournament-events$",
+      "apply-to": "quorum_queues",
+      "priority": 0,
+      "definition": {
+        "overflow": "reject-publish"
+      }
+    }
+  ]
+}

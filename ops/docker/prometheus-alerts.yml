@@ -1,0 +1,120 @@
+groups:
+  - name: tournament-parking
+    rules:
+      - alert: ParkingNotEmpty
+        expr: rabbitmq_queue_messages{job="rabbitmq",queue="tournament.bet-events.parking"} > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: support
+        annotations:
+          summary: "The tournament parking queue contains events"
+          description: "Run parking:list and follow the runbook in README. Hold payouts until the parked events are resolved."
+      - alert: ParkingGrowing
+        expr: |
+          delta(rabbitmq_queue_messages{job="rabbitmq",queue="tournament.bet-events.parking"}[15m]) > 20
+          and rabbitmq_queue_messages{job="rabbitmq",queue="tournament.bet-events.parking"} > 20
+        labels:
+          severity: critical
+          team: support
+        annotations:
+          summary: "The parking queue grew by more than 20 events in 15 minutes"
+          description: "Open an incident and send developers the reasons and sample bets from parking:list."
+      - alert: ConsumerDown
+        expr: |
+          up{job="consumer"} == 0
+          or rabbitmq_queue_consumers{job="rabbitmq",queue="tournament.bet-events"} == 0
+          or up{job="rabbitmq"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "The tournament consumer is unavailable or the queue has no subscribers"
+          description: "Check the consumer and RabbitMQ, then look for connection errors and verify the queue declaration."
+      - alert: ProcessingLagHigh
+        expr: |
+          (sum(rabbitmq_queue_messages{job="rabbitmq",queue="tournament.bet-events"}) > 0)
+          and on() ((sum(rate(tournament_bet_events_total{job="consumer",result=~"applied|noop|ignored"}[5m])) or vector(0)) == 0)
+        for: 2m
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          summary: "Event processing has stalled while the queue still has messages"
+          description: "Check for successful processing in the past five minutes, PostgreSQL errors, and the RabbitMQ consumer count."
+      - alert: DeliveryLimitHit
+        expr: sum(increase(rabbitmq_global_messages_dead_lettered_delivery_limit_total{job="rabbitmq",queue_type="rabbit_quorum_queue",dead_letter_strategy="at_least_once"}[15m])) > 0
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "A RabbitMQ quorum queue reached its delivery limit"
+          description: "Identify the affected queue in RabbitMQ and fix the failure. For tournament.bet-events.parking, use parking:redrive --reason delivery_limit. For prizes.tournament-events.parking, contact the prize owner to recover the prize events."
+      - alert: PostFinalAdjustmentOpen
+        expr: max by (tournament_id) (tournament_post_final_adjustments_open{job="consumer"}) > 0
+        labels:
+          severity: critical
+          team: prizes
+        annotations:
+          summary: "Live ranking changed after {{ $labels.tournament_id }} finalized"
+          description: "Run tournament:adjustments --tournament-id {{ $labels.tournament_id }}. Review the listed IDs and record the decision with tournament:review-adjustments --ids. The prize service also receives tournament.standings_adjusted."
+      - alert: TournamentScoreDrift
+        expr: max(tournament_score_drift_players{job="consumer"}) > 0
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "Player totals disagree with the active bet ledger"
+          description: "Compare player_scores with settled, positive bet_scores for the configured tournament. Hold payouts while investigating."
+  - name: tournament-outbox
+    rules:
+      - alert: OutboxBacklog
+        expr: max(tournament_outbox_oldest_pending_seconds{job="consumer"}) > 60
+        for: 2m
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "Finalization or adjustment events are not reaching RabbitMQ"
+          description: "Check the consumer logs for 'Failed to relay outbox event', the tournament-outbox user, and the tournament.events exchange. The relay retries every five seconds."
+      - alert: OutboxRelayFailures
+        expr: |
+          sum(increase(tournament_outbox_relay_pass_failures_total{job="consumer"}[10m])) > 0
+          or (time() - tournament_outbox_last_observation_seconds{job="consumer"} > 30)
+        labels:
+          severity: warning
+          team: dev
+        annotations:
+          summary: "The outbox relay failed or PostgreSQL observations are stale"
+          description: "Check PostgreSQL connectivity and RabbitMQ publisher confirms. The relay retries automatically."
+      - alert: PrizeEventsWaiting
+        expr: |
+          rabbitmq_queue_messages{job="rabbitmq",queue="prizes.tournament-events.parking"} > 0
+          or rabbitmq_queue_messages_ready{job="rabbitmq",queue="prizes.tournament-events"} > 0
+        for: 2m
+        labels:
+          severity: critical
+          team: prizes
+        annotations:
+          summary: "Prize events are dead-lettered or waiting for the prize consumer"
+          description: "Check the prize consumer and its queue before releasing payouts."
+  - name: tournament-web
+    rules:
+      - alert: WebDown
+        expr: up{job="web"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "The leaderboard web process is down"
+          description: "Players cannot load the leaderboard. Check the web container, its /health probe, and PostgreSQL."
+      - alert: LeaderboardErrors
+        expr: time() - tournament_leaderboard_last_failure_seconds{job="web"} < 300
+        labels:
+          severity: critical
+          team: dev
+        annotations:
+          summary: "The leaderboard is returning 5xx responses"
+          description: "unavailable means PostgreSQL is unreachable; error means an unexpected failure. Check the web logs for 'Exception caught'."

@@ -1,0 +1,84 @@
+name: bet-tournament
+
+x-runtime: &runtime
+  build:
+    context: ../..
+    dockerfile: ops/docker/Dockerfile
+  init: true
+  stop_grace_period: 20s
+
+services:
+  postgres:
+    image: postgres:17.6-alpine3.22
+    environment:
+      POSTGRES_DB: tournament
+      POSTGRES_PASSWORD: bootstrap-local
+      POSTGRES_USER: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init-db-schema.sql:/docker-entrypoint-initdb.d/init-db-schema.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U tournament_web -d tournament]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1.4-management-alpine
+    hostname: tournament-rabbitmq
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    healthcheck:
+      test: [CMD-SHELL, rabbitmq-diagnostics -q check_port_connectivity]
+      interval: 4s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *runtime
+    command: [node, dist/src/migrate.js]
+    env_file: [application.env, postgres-owner.env]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *runtime
+    command: [node, dist/src/web.js]
+    env_file: [application.env, postgres-web.env]
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/health]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  consumer:
+    <<: *runtime
+    command: [node, dist/src/consumer.js]
+    env_file: [application.env, postgres-consumer.env, rabbitmq-consumer.env]
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9464/ready]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

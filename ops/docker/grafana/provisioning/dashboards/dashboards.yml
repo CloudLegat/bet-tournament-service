@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Bet Tournament
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards/json

@@ -1,0 +1,69 @@
+services:
+  postgres:
+    ports:
+      - 127.0.0.1:5546:5432
+
+  rabbitmq:
+    ports:
+      - 127.0.0.1:5676:5672
+      - 127.0.0.1:15676:15672
+
+  web:
+    ports:
+      - 127.0.0.1:3210:3000
+      - 127.0.0.1:9464:9464
+
+  consumer:
+    ports:
+      - 127.0.0.1:9465:9464
+
+  app:
+    profiles: [tools]
+    pull_policy: build
+    build:
+      context: ../..
+      dockerfile: ops/docker/Dockerfile
+      target: tooling
+    env_file: [application.env, postgres-cli.env, rabbitmq-consumer.env, rabbitmq-cli.env]
+    environment:
+      TESTCONTAINERS_HOST_OVERRIDE: ${TESTCONTAINERS_HOST_OVERRIDE:-host.docker.internal}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ../..:/app
+      - /app/node_modules
+      - yarn-cache:/root/.yarn/berry
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    ports:
+      - 127.0.0.1:9096:9090
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  alertmanager:
+    profiles: [monitoring]
+    image: prom/alertmanager:v0.28.1
+    entrypoint: [/bin/sh, /etc/alertmanager/start.sh]
+    environment:
+      ALERTMANAGER_SLACK_WEBHOOK_URL: ${ALERTMANAGER_SLACK_WEBHOOK_URL:-}
+      ALERTMANAGER_DEV_SLACK_WEBHOOK_URL: ${ALERTMANAGER_DEV_SLACK_WEBHOOK_URL:-}
+      ALERTMANAGER_PRIZES_SLACK_WEBHOOK_URL: ${ALERTMANAGER_PRIZES_SLACK_WEBHOOK_URL:-}
+    ports:
+      - 127.0.0.1:9097:9093
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:12.1.1
+    ports:
+      - 127.0.0.1:3316:3000
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+
+volumes:
+  yarn-cache:
